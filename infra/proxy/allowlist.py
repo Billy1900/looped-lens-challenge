@@ -5,9 +5,10 @@ The runner's subnet has no route to the internet; its security group lets it
 talk to this proxy and to nothing else. Three kinds of destination exist:
 
     ALLOW       tunnelled untouched (NDIF). The proxy sees only the host name.
-    READ_ONLY   decrypted, and only GET and HEAD are forwarded (Hugging Face).
-                Enough to fetch a model's config and tokenizer, not enough to
-                upload the private inputs anywhere.
+    READ_ONLY   decrypted, and only GET and HEAD are forwarded (Hugging Face,
+                and the bucket NDIF serves a large result from). Enough to
+                fetch a model's config and tokenizer or a result, not enough
+                to upload the private inputs anywhere.
     anything else is refused.
 
 A host matches an entry when it equals it or is a subdomain of it. Both lists

@@ -90,7 +90,7 @@ def test_interface_endpoints_serve_only_this_account(template):
 def test_dns_resolves_only_allowed_names_on_the_locked_network(template):
     lists = {name: r["Properties"]["Domains"] for name, r in of_type(template, "AWS::Route53Resolver::FirewallDomainList").items()}
     allowed = next(domains for name, domains in lists.items() if name.startswith("AllowedNames"))
-    assert set(allowed) == {"*.amazonaws.com", "*.looped-lens.internal", "api.ndif.us", "*.api.ndif.us", "huggingface.co", "*.huggingface.co", "hf.co", "*.hf.co"}
+    assert set(allowed) == {"*.amazonaws.com", "*.looped-lens.internal", "api.ndif.us", "*.api.ndif.us", "huggingface.co", "*.huggingface.co", "hf.co", "*.hf.co", "ndif-prod-results.s3.amazonaws.com", "*.ndif-prod-results.s3.amazonaws.com"}
     _, group = one(template, "AWS::Route53Resolver::FirewallRuleGroup", "DnsRules")
     assert [(r["Action"], r["Priority"]) for r in group["Properties"]["FirewallRules"]] == [("ALLOW", 100), ("BLOCK", 200)]
     _, association = one(template, "AWS::Route53Resolver::FirewallRuleGroupAssociation", "DnsRules")

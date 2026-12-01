@@ -107,7 +107,8 @@ class Egress(_Section):
     """The only hosts the runner task can reach. Matching is by suffix."""
 
     allow: list[str] = ["api.ndif.us"]  # tunnelled untouched
-    read_only: list[str] = ["huggingface.co", "hf.co"]  # GET and HEAD only
+    # GET and HEAD only: Hugging Face, and the bucket NDIF serves a result from when it is too large to send back directly.
+    read_only: list[str] = ["huggingface.co", "hf.co", "ndif-prod-results.s3.amazonaws.com"]
 
 
 class Runner(_Section):
