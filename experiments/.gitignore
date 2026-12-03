@@ -1,0 +1,12 @@
+# data, questions, weights, downloaded repositories and run outputs: not for git
+*.pt
+*.safetensors
+*.json
+*.jsonl
+*.txt
+*.log
+ext/
+ndifcheck*/
+runs/
+wbtrain/
+evalsets/

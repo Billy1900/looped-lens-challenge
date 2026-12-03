@@ -1,8 +1,8 @@
-"""A token lens, written as functions that run inside an NDIF trace.
+"""A run-on readout, written as functions that run inside an NDIF trace.
 
-A lens here takes ``h``, the state entering one layer visit at the read position (a tensor of
-shape [hidden]), and returns scores over the vocabulary ([vocabulary]). Everything in these
-functions executes on NDIF; only the top ten token ids per visit are sent back.
+The readout changes the state leaving one layer visit at the read position with a trained
+low-rank map and lets the model's own remaining layers finish (main.py holds the trace).
+Everything in these functions executes on NDIF; only the top token ids per visit are sent back.
 """
 
 
@@ -29,19 +29,30 @@ def visit_address(config, visit: int) -> tuple[int, int]:
     return visit - looped * (passes - 1), 0
 
 
-def logit_lens(model, h):
-    """The model's own final norm and unembedding, applied early. No trained weights.
+def run_on_edit(x, A, B, b):
+    """The trained change of one state for a run-on readout (see main.py).
 
-    The model also soft-caps its logits, which does not change their order, so it is left out.
+    ``x`` is the state leaving one layer visit at the read position ([hidden]). It is scaled to
+    unit root-mean-square, changed by a low-rank affine map fitted for that visit, and scaled
+    back: x' = rms(x) * (u + (u A) B + b) with u = x / rms(x). ``A`` is [hidden, rank], ``B``
+    [rank, hidden], ``b`` [hidden], as fetched: they are moved here to the device of the state.
+    With ``B`` and ``b`` at zero the state is unchanged.
     """
-    return model.lm_head(model.model.language_model.norm(h))
+    import torch
+
+    h = x.float()
+    scale = torch.sqrt(h.pow(2).mean(-1, keepdim=True) + 1e-6)
+    u = h / scale
+    device = h.device
+    new = u + (u @ A.to(device).float()) @ B.to(device).float() + b.to(device).float()
+    return (scale * new).to(x.dtype)
 
 
 def fetch(repository: str, filename: str, token: str | None = None) -> dict:
     """A lens's published weights, downloaded by NDIF itself: a dict of tensors.
 
-    The starter lens has no weights and does not call this. A lens that does publishes them to
-    the Hugging Face Hub as a safetensors file and calls this at the top of the session, before
+    The weights are published on
+    the Hugging Face Hub as a safetensors file, and this is called at the top of the session, before
     any trace, so that they are fetched once per request and never travel in it. The file is read
     straight into memory and nothing is left on NDIF's disk. NDIF has no Hugging Face token of
     its own, so a private repository needs yours passed as ``token``.

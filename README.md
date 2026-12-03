@@ -4,6 +4,9 @@
 
 # The Looped Lens Challenge
 
+> **This fork** holds team `Billy1900`'s entry (public leaderboard 0.9850). The methods, from the first logit lens to the final
+> two-pass run-on readout, are written up in [`METHODS.md`](METHODS.md) (in Chinese); each version's code is under [`versions/`](versions).
+
 Build the lens that best reads [Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini).
 A lens looks at the model's internal state at one token of a prompt and says, in
 tokens, what the model is computing there. This repository holds the starter
