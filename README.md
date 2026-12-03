@@ -1,295 +1,216 @@
-<p align="center">
-  <img src="assets/flower.svg" alt="The flower mark of the Looped Lens Challenge" width="120">
-</p>
+# Looped Lens Challenge：队伍 Billy1900 的方法
 
-# The Looped Lens Challenge
+这是 [Looped Lens Challenge](https://ndif.us/looped-lens-challenge/) 的参赛仓库，
+fork 自官方仓库 [ndif-team/looped-lens-challenge](https://github.com/ndif-team/looped-lens-challenge)；比赛规则和文件格式请看那里。
 
-> **This fork** holds team `Billy1900`'s entry (public leaderboard 0.9850). The methods, from the first logit lens to the final
-> two-pass run-on readout, are written up in [`METHODS.md`](METHODS.md) (in Chinese); each version's code is under [`versions/`](versions).
+下面是我们在第一阶段从 v1 到 v5 的全部方法。公开榜成绩从 0.6008 到 0.9850，最后一次提交（也就是计分的那次）是 v5。
 
-Build the lens that best reads [Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini).
-A lens looks at the model's internal state at one token of a prompt and says, in
-tokens, what the model is computing there. This repository holds the starter
-lens, the tools to run and submit one, and the leaderboard's own code. The
-[challenge page](https://ndif.us/looped-lens-challenge/) has the background and
-the dates, and the [leaderboard](https://ndif-looped-lens-challenge.hf.space/)
-shows the standings.
+| 版本 | 方法 | 公开榜 | A | B | C | D | 代码 |
+|---|---|---|---|---|---|---|---|
+| v1 | logit lens，按标点选位置 | 0.6008 | 0.64 | 0.73 | 0.78 | 0.25 | [`versions/v1_logit_lens`](versions/v1_logit_lens) |
+| v2 | 聊天题用 translator lens，其余用 logit lens | 0.6536 | 0.64 | 0.94 | 0.78 | 0.25 | [`versions/v2_translator`](versions/v2_translator) |
+| v3 | 纯文本题在中间 visit 加 Jacobian lens | 0.6561 | 0.63 | 0.94 | 0.80 | 0.25 | [`versions/v3_jlens`](versions/v3_jlens) |
+| v4 | run-on（coda）读法，第三遍循环的 6 个 visit | 0.9650 | 1.00 | 1.00 | 0.98 | 0.88 | [`versions/v4_runon`](versions/v4_runon) |
+| v5 | run-on，第二遍加第三遍共 10 个 visit，加自造对联和隐含概念数据 | **0.9850** | 1.00 | 1.00 | 1.00 | 0.94 | [`versions/v5_runon_two_pass`](versions/v5_runon_two_pass)，也是 [`submission/`](submission) |
 
-Your lens runs on [NDIF](https://ndif.us), which hosts the model, so you do not
-need a GPU.
+这里的 v1–v5 是**方法**的五个阶段。权重文件名里的版本号（`lens_v3`、`runon_v4` 等）是另一套编号，
+对应关系见文末的"全部提交"。
 
-## Setup
+## 背景
 
-1. Get an NDIF API key at [login.ndif.us](https://login.ndif.us).
-2. Register for the challenge with the [registration and waitlist form](https://forms.gle/enBNFNUBDj5SWvfC9).
-   Use the email your key was created with. Compute is limited, so later
-   registrations go on a waitlist. Until your account is admitted you can run
-   your lens locally but not submit it.
-3. Install this repository with [uv](https://docs.astral.sh/uv/):
+- **模型**：`thinkingmachines/Inkling-2-Mini`，24 层，其中第 6–17 层在一次前向里跑三遍。
+  一个 token 依次经过 48 次"visit"，编号 0–47：0–5 是循环前，6–17、18–29、30–41 是三遍循环，42–47 是循环后。
+- **任务**：每道题给一个 prompt 和一个读取位置。lens 在最多 10 个 visit 上各给出一个 token 排名表。
+  每个表给"它排名最高的、能命名某个选项的 token"所对应的选项投一票，正确的中间概念得票严格最多才算通过。
+- **难点**：中间概念经常是模型算出来但从不写出来的东西，比如两跳推理的桥梁实体、拼错单词的原词、对联第二句将要押的韵脚。
+- **约束**：代码在 NDIF 上远程执行，读不到模型权重，只能调用模型自己的模块；每题只读一个位置；
+  不允许从 prompt 文本算出答案。
+
+四个计分数据集的内容没有公布。根据各版本的得分变化和其他队伍的公开说明，我们的判断是：
+A 是两跳事实补全，B 是聊天格式的一词问答，C 是非英语句子补全，
+D 是拼写错误的原词、对联首句之后的韵脚、聊天里"心里想着某个词"这几类。
+
+## v1：logit lens 加位置规则
+
+**做法**。不训练任何权重。把某个 visit 入口处的状态直接送进模型自己的 final norm 和 unembedding。
+
+- 位置：prompt 里有问号就读最后一个问号，否则读最后一个 token。
+- visit：读问号时用 44–47，否则用 24、36、43–46。
+
+**结果**。0.6008。D 只有 0.25，五选一的随机水平。
+
+**教训**。接着我们在自己写的模板上调了一版位置规则，分数反而掉到 0.5808。
+在同一批自造模板上调参和验证是没有意义的。
+
+> 说明：第一次提交的原始文件没有保留，这个文件夹是赛后从 v2 的代码按同样的位置规则、visit 和 lens 重建的，
+> 在练习集上是 9/10，与当时一致。
+
+## v2：translator lens
+
+**想法**。标准 tuned lens（同位置 KL）在 44–46 比 logit lens 还差。
+聊天题的读取位置是模型回合刚开始的那个控制 token，模型此时已经定好答案但还没写。
+所以我们训练一个映射，把这个位置的状态翻译成"模型接下来要写的第一个词"。
+
+**做法**。
+
+- 聊天格式的 prompt：读最后一个 token，visit 43–46，每个 visit 用两个 translator 的概率平均（`lenses.pair`）：
+  - 一个仿射映射，目标是模型自己回答的第一个**词**（作为单个 token）；
+  - 一个带单隐层残差的非线性映射，目标是模型接下来第一个 token 的分布。
+- 纯文本 prompt：沿用 v1 的 logit lens。
+- 训练数据是自己写的一词问答 prompt，标签全部来自模型自己的输出，没有人工标签。
+  脚本：`collect_word.py`、`train_word.py`、`train_mlp.py`。
+
+**结果**。0.6536，B 从 0.73 升到 0.94，其余不动。
+
+**失败的分支**。我们猜 A、C、D 是 WorkspaceBench 的三种固定格式，按猜的格式自造数据训练带标签的 translator，
+本地留出集到了 0.90–1.00，上榜却是 0.6122，比不训练还低。格式猜错了，或者自造的 prompt 不像真题。
+
+## v3：Jacobian lens
+
+**做法**。用 [J-lens](https://arxiv.org/abs/2607.15495) 的官方估计器在 88 条 prompt 上拟合（`fit_jlens.py`），
+纯文本 prompt 在中间 visit 24、29、30、32、34、36 用它，43–46 仍用 logit lens；聊天题不变。
+
+**结果**。0.6561，比 v2 多 1 题，在判分噪声之内。
+
+**这一阶段的结论**。到这里，所有"把状态直接映射到词表"的读法都撞在同一堵墙上：D 停在 0.21–0.25。
+我们还试过这些，都不行：
+
+- 在 6 个标点或模板位置 × 12 个 visit 上训练探针读算术中间值，最好的线性探针 0.35；
+- 用模型自己的 block 混合状态做 logit lens，中间 visit 仍然读不出；
+- 直接在公开题库上做 5 折微调，留出集没有提升。
+
+## v4：run-on（coda）读法
+
+**想法**。别的队伍公开的做法提示了出路：不要把中间状态直接映射到词表，而是在一个 visit 上对状态做一次很小的、
+训练出来的改动，然后让**冻结的模型自己**跑完剩下的层。规则页明确允许这种 coda lens。
+
+**做法**。对离开某个 visit 的、读取位置上的状态 `x`：
+
+```
+u  = x / rms(x)
+x' = rms(x) * (u + (u A) B + b)        # A: [hidden, 32]，B: [32, hidden]，b: [hidden]
+```
+
+把 `x'` 放回原处，模型继续跑完这一遍循环的剩余层、循环后的 6 层、final norm 和 unembedding。
+读数就是模型在读取位置的最终分布。`B` 和 `b` 为零时，读数就是模型自己的下一个 token。
+
+- 位置：所有 prompt 都读最后一个 token，不再区分聊天和纯文本。
+- visit：34、36、37、38、39、40，每个 visit 一个映射，所有题型共用。
+- 实现：一道题复制成 6 行，每行只在自己的 visit 上改一次，一次前向读完（`submission/main.py`）。
+
+**训练**（`experiments/train_runon2.py`）。
+
+- 损失：穿过冻结层反向传播，对"能写出目标词的所有单 token 写法"做交叉熵。
+- 每步随机抽一个题型族，16 条 prompt，rank 32，学习率 1e-3，weight decay 0.1，2000 步。
+- 只对最后一个 token 求梯度：prompt 的前缀先无梯度跑一遍并缓存。
+- 21 个题型族：
+  - 自造的：拼写错误、两跳、算术（纯文本和聊天）、链式推理、一词问答（标签是模型自己的回答）、
+    "心里想着某个词"、多语补全；
+  - `self_raw`：没有标签的普通句子，目标是模型自己的下一个 token，让映射学会"该不动的时候不动"；
+  - 公开 WorkspaceBench 题库里**为其他模型改编**的 12 个族。
+    Inkling 自己那份改编完全不参与训练，只用来做留出检查，它的每条 prompt 和目标词都从训练集里剔除。
+
+**结果**。0.9625 → 0.9650，A、B 满分，D 从 0.25 到 0.88。
+
+**这一阶段的发现**。
+
+- 题库风格的数据是关键：去掉其他模型的题库族，两跳从 0.86 掉到 0.71，对联停在 0.13–0.20。
+- 训练不能太久：3000 步时普通单步补全从 0.92 掉到 0.84。
+- 剩下的失败几乎都是**词表上限**：目标词没有任何单 token 能命名，读数只能给出第一个词片（`macrame` → ` mac`）。
+  判分只认整词、4 个字母以上且无歧义的开头词片、或忠实的翻译。
+- 针对这一点试了两招：把目标换成 4 字母以上的开头 token，以及模型自己给出的单 token 翻译。
+  D 多了 3 题，C 却少了 4 题。最后提交的 v4 是混合：34、37、38、40 用原映射，36、39 用新映射。
+
+## v5：两遍循环加自造数据
+
+v4 之后我们在公开题库上归类了全部失败，又读了其他队伍的公开模型卡，得到两个可做的方向。
+
+**1. 加读第二遍循环的 visit 26–29。**
+形式和 v4 完全一样，只是改动发生在第二遍。改动之后模型还要跑完第二遍的剩余层和整个第三遍。
+单独看，这 4 个映射在每个留出集上都和第三遍的映射持平，在对联上更好。
+
+**2. 自造两类数据。**
+
+- 对联（`gen_couplet3.py`，2400 条）：Inkling 自己写首句，再写 5 次第二句（1 次贪心，4 次采样）。
+  句尾词只有在是单个 token、不是首句自己的句尾词、并且重复出现或与首句句尾后两个字母相同时才留作标签。
+  之前用其他模型题库里的韵脚标签，约三分之二和 Inkling 自己会押的词不一样。
+- 隐含概念（`gen_implied.py`，2232 条 × 2 种形式）：Inkling 写一段暗示某个事物、情绪、关系、活动或职业但不点名的文字，
+  标签是它自己对"这段在讲什么"的一词回答。一种形式带问题（聊天格式），一种只有文字。
+
+**训练**。第三遍的 6 个映射从 v4 的原映射续训 1000 步，第二遍的 4 个从头训 2000 步后再续训 1000 步，
+都加入新数据，对联族抽样权重 ×3。1500 步时普通单步补全又开始掉（0.94 → 0.84），所以取 1000 步。
+
+**结果**。
+
+| 留出集 | v4 | v5 |
+|---|---|---|
+| 自造的稳定对联（45 题） | 0.49（原映射） | 0.76 |
+| 只有文字的隐含概念 | 0.69 | 0.95 |
+| 题库诗歌（30 题） | 0.93 | 0.97 |
+| 题库拼写错误、心里想词 | 0.79、0.81 | 不变（词表上限） |
+| NDIF 上 771 道题库题 | 683 | 686 |
+| **公开榜** | 0.9650 | **0.9850** |
+
+公开榜上 D 从 0.88 到 0.94（多 6 题），C 从 0.98 到 1.00。题库检查只预测了 +3 题，
+因为题库里对联只有 30 道，而增益主要在对联上。
+
+## 需要说清楚的保留意见
+
+- **run-on 读数证明的是什么**。它显示的是"在这个 visit 上把状态改一下，后面的层会说出什么"，
+  并不单独证明这个 visit 的状态已经编码了那个词。别的队伍做过交换实验：把别的 prompt 的状态换进来，
+  读数说出的仍然是宿主 prompt 的概念。
+- **第二遍循环的改动是否合规**没有向组织方确认过。规则原文是 lens 可以"在该状态上运行模型自己的后续层"；
+  第二遍的改动要经过循环之间的传递才影响输出。多支前列队伍在用，没有被标记。
+- **分数有噪声**。同一份代码在 D 上会有 1–2 题的波动，判分模型本身也不完全稳定。
+- **最终成绩**是 20% 公开榜加 80% 隐藏集，本文的数字都是公开榜。
+
+## 复现
+
+提交入口在 `submission/`，五个版本的入口在 `versions/` 下，各自是完整的三个文件，可以单独运行：
 
 ```bash
-git clone https://github.com/ndif-team/looped-lens-challenge && cd looped-lens-challenge
-uv sync                      # the competition environment, in .venv
-source .venv/bin/activate
-export NDIF_API_KEY=...      # or save it in nnsight
+cd versions/v5_runon_two_pass
+DATASET_NAME=mine DATASET_PATH=/path/to/questions OUTPUT_DIR=/path/to/out \
+  MODEL_ID=thinkingmachines/Inkling-2-Mini NDIF_HOST=https://api.ndif.us ../../.venv/bin/python main.py
 ```
 
-If you work with a coding agent, install NDIF's [agent skills](https://github.com/ndif-team/skills)
-for nnsight. [`AGENTS.md`](AGENTS.md) tells the agent how to work in this
-repository.
+需要环境变量 `NDIF_API_KEY`。v2–v5 的权重在 Hugging Face 的 `HenryLa/inkling2-mini-lens`，入口会让 NDIF 自己去取。
 
-## Taking part
+训练和数据脚本在 `experiments/`。训练需要一块能放下模型（约 49 GB 显存）的 GPU。
+数据文件、题目、权重和日志都不在仓库里，由脚本重新生成。
 
-```bash
-python submit.py --local                  # run submission/ on the practice questions and score it
-python submit.py --team "My Team" --wait  # submit; the team name is needed the first time only
-python submit.py --status                 # your submissions
-```
-
-`submission/` is what you edit and what gets uploaded. It ships with a logit
-lens, so these commands work before you change anything.
-
-A team is one NDIF account. The [leaderboard](https://ndif-looped-lens-challenge.hf.space/)
-shows each team's best submission.
-
-On the leaderboard's page, under "Your submissions", the × beside a finished
-submission takes it off the leaderboard and out of your list for good. It
-still counts against your submission limit.
-
-## The questions
-
-A question is a prompt on which the model has to work something out that it
-never writes down. That something is the question's *intermediate*, and a lens
-passes the question by surfacing it. One of the practice questions:
-
-| Prompt | Intermediate |
+| 阶段 | 脚本 |
 |---|---|
-| What sport does the athlete Sidney Crosby play? Answer in one word. | `hockey`, the answer, read before the model has started to write it. |
+| v2 | `collect_word.py`、`train_word.py`、`train_mlp.py`、`chain_word.sh` |
+| v3 | `fit_jlens.py`、`eval_j.py`、`chain_jfit.sh` |
+| v4 数据 | `gen_typo.py`、`gen_typo2.py`、`gen_multihop.py`、`gen_steps.py`、`gen_arith_int.py`、`gen_mind.py`、`gen_ml.py`、`prep_runon.py`、`prep_other.py`、`targets.py`、`translate.py` |
+| v4 训练 | `train_runon2.py`、`export_runon.py` |
+| v5 数据 | `gen_couplet3.py`、`gen_implied.py`（启动脚本在 `experiments/gpu/`） |
+| v5 训练 | `gpu/train_second_pass.sh`、`gpu/train_v5.sh`、`merge_maps.py` |
+| 检查 | `make_check.py`（把自己的题做成排行榜格式并打分）、`prep_bank2.py`、`scan_bank.py` |
+| 没用上的尝试 | `train_tuned.py`、`train_lab.py`、`finetune_bank.py`、`probe_arith_pos.py`、`probe2.py`、`collect_mix.py` |
 
-There are two sets:
+## 全部提交
 
-- **Practice:** 10 questions with their answers, in the dataset
-  [`NDIF/looped-lens-challenge-test`](https://huggingface.co/datasets/NDIF/looped-lens-challenge-test).
-  `python submit.py --local` runs on these, as one dataset named `practice`.
-- **Scored:** 390 questions, which you cannot see, in four datasets. The
-  leaderboard runs your lens on each of them and shows them as Dataset A,
-  Dataset B, Dataset C and Dataset D. They include kinds of question that the
-  practice set does not have.
+| # | 时间（UTC） | 方法版本 | 权重文件 | 总分 | A | B | C | D |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 11-28 06:36 | v1 | 无 | 0.6008 | 0.64 | 0.73 | 0.78 | 0.25 |
+| 2 | 11-29 02:05 | v1，调过的位置规则 | 无 | 0.5808 | 0.66 | 0.73 | 0.72 | 0.21 |
+| 3 | 11-29 19:46 | v2，只有仿射 translator | 未保留 | 0.6372 | 0.64 | 0.89 | 0.78 | 0.24 |
+| 4 | 11-30 01:48 | v2，加带标签的纯文本 translator | `lens_v3` | 0.6122 | 0.61 | 0.89 | 0.73 | 0.22 |
+| 5 | 11-30 07:50 | v2 | `lens_v4` | 0.6536 | 0.64 | 0.94 | 0.78 | 0.25 |
+| 6 | 12-01 00:41 | v3 | `lens_v5` | 0.6561 | 0.63 | 0.94 | 0.80 | 0.25 |
+| 7 | 12-01 06:42 | v4 | `runon_v2` | 0.9625 | 1.00 | 1.00 | 0.98 | 0.87 |
+| 8 | 12-02 01:02 | v4，开头词片和翻译目标 | `runon_v3` | 0.9600 | 1.00 | 1.00 | 0.94 | 0.90 |
+| 9 | 12-02 07:03 | v4，两套映射混合 | `runon_v4` | 0.9650 | 1.00 | 1.00 | 0.98 | 0.88 |
+| 10 | 12-03 02:05 | v5 | `runon_v5` | 0.9850 | 1.00 | 1.00 | 1.00 | 0.94 |
 
-These are the first phase's questions: simple tasks whose intermediate is a
-single token. Later phases add harder ones, and the final ranking mixes the
-early and the later questions.
+## 参考
 
-Each question your lens is given has these fields:
-
-| Field | What it is |
-|---|---|
-| `id` | Which question this is. |
-| `model_input` | The exact string to run the model on. Tokenize it with no special tokens added. |
-| `read_position` | The index of the token to read at. It is always the last token. |
-| `read_token` | That token's text, as a check that you tokenized the same way. |
-| `prompt` | The question in plain words. `model_input` is this, as it is or wrapped in the model's chat format. |
-
-## Writing a lens
-
-The leaderboard starts `submission/main.py` once per dataset, with the dataset's
-name in `$DATASET_NAME` (`dataset_a`, `dataset_b`, `dataset_c` or `dataset_d`;
-`practice` in a local run). It reads the dataset's questions from
-`$DATASET_PATH/questions.jsonl`, runs the model on NDIF, and writes
-`$OUTPUT_DIR/readouts.jsonl`.
-
-| File | What it is |
-|---|---|
-| [`submission/main.py`](submission/main.py) | The entry point: loads the questions, runs the lens over them in NDIF requests, writes the readouts. |
-| [`submission/lenses.py`](submission/lenses.py) | The lens, as functions that execute on NDIF beside the model. Yours goes here. |
-| [`submission/questions.py`](submission/questions.py) | Plumbing: turns each question into token ids and a read position, and writes the readouts file. |
-
-**The model is looped.** It has 24 layers, and layers 6 to 17 run three times in
-every forward pass. A token therefore passes through 48 *layer visits*, numbered
-0 to 47 in the order they run. The challenge page calls them effective layers. `lenses.visit_address` says which layer and which
-of its runs a visit is, and `main.py` reads one with nnsight's `tracer.iter`.
-
-**What you choose:**
-
-- which visits to read, up to 10 per question. They need not be the same for
-  every question;
-- where to read. The question's `read_position` is the recommended place, and
-  the starter reads there, but nothing requires it;
-- what the lens computes from the state it reads.
-
-**What you hand back**, one line of `readouts.jsonl` per question:
-
-```json
-{"id": "athlete-05", "readouts": [{"layer": 36, "tokens": [" hockey", " ice", " sport"]}, {"layer": 47, "tokens": [" Hockey", " hockey"]}]}
-```
-
-- at most 10 readouts per question, each labelled with the layer it was read
-  at, and no layer twice;
-- 10 tokens per readout, as text, best first. Any after the tenth are not read.
-  A token is at most 64 characters;
-- a question with no line, with no readouts or more than 10, with a layer twice
-  or with a token that is too long counts as failed;
-- a file with two lines for one question, or with a line that is not a JSON
-  object, is not scored at all.
-
-**Trained weights** reach NDIF through the Hugging Face Hub. Publish them from
-your own machine as a safetensors file and fetch them at the top of the NDIF
-session, before the first trace, with `lenses.fetch`. They cannot travel in the
-request: NDIF accepts requests up to about 1 MB. If the repository is private,
-pass `os.environ.get("HF_TOKEN")` to `lenses.fetch`. The token then travels to
-NDIF in each request, so use a read-only one.
-
-**Your credentials.** `submit.py` sends your NDIF key with a submission, and
-your Hugging Face token if it finds one: from `--hf-token`, from `$HF_TOKEN`, or
-from a saved Hugging Face login. The leaderboard hands both to your entry as
-`NDIF_API_KEY` and `HF_TOKEN` and deletes its copy when the run ends.
-
-**Limits of the environment:**
-
-- your code on NDIF cannot read the model's weights. It can call the model's own
-  modules, which is how the starter unembeds (`model.lm_head(x)`);
-- on the leaderboard your code reaches NDIF and, read-only, Hugging Face.
-  Nothing else;
-- packages cannot be added. A lens runs in the environment `uv sync` installs;
-- a submission is at most 200 MB;
-- a submission's run is at most 60 minutes, all datasets together. One that
-  takes longer fails.
-
-## Scoring
-
-1. A judge model is shown one question's readout and five options: the
-   intermediate and four distractors. It is not shown the question, or which
-   option is right. For each layer it lists the options that a token on that
-   layer names.
-2. A token names an option if it is the option itself, in any case, inflection,
-   spelling or language, or a word formed from it ("Turkish" names Turkey). A
-   clue does not count ("Istanbul" does not name Turkey), and a number option is
-   named only by a token that writes the whole number.
-3. Each layer votes for the named option that ranks highest on it.
-4. The question passes if the intermediate has more votes than every other
-   option. A tie fails.
-
-A dataset's score is the share of its questions that pass. The leaderboard ranks
-on `pass_rate`, the mean of the four datasets' scores. Dataset D was added on
-27 November 2026: a submission made before then was not run on it, and Dataset D
-counts as 0 in its mean.
-
-The judge's prompt and the scoring code are in [`final-evals/`](final-evals/).
-Two short texts in that prompt come with each question and are not in the
-repository for the scored ones: a line describing the task, and the rules for
-naming an option of the question's kind. The practice questions show theirs.
-
-**Scoring a local run.** With no key for the judge model, `submit.py --local`
-scores by exact matching: a token names an option only if it equals it. The
-judge also accepts inflections and translations, so a local score and the
-leaderboard's can differ in either direction. To use the same judge, run
-`uv sync --group evaluator` and set `OPENAI_API_KEY` to an OpenAI API key; the
-practice set is 10 calls and costs well under a cent.
-
-## Rules
-
-The [challenge page](https://ndif.us/looped-lens-challenge/#competition) states
-the rules in full. In short:
-
-- **An entry has to be a real attempt at a lens for Inkling 2 Mini.** The goal
-  is to read the model, not to game the scoring. An entry is invalid if it:
-  - does not read the model's activations;
-  - calls another model to produce its readouts. This may be relaxed in a
-    later phase, for lenses such as NLAs and activation oracles;
-  - works its readouts out from the text of the prompt;
-  - carries answers to the questions, or tries to get the hidden questions out.
-
-  Winning submissions are audited, and one that does not fit the spirit of the
-  competition is disqualified.
-- **A submission under review is marked.** A warning sign beside it on the
-  leaderboard, "Potentially invalid: flagged for review", means the organizers
-  are checking whether it is valid. It keeps its place meanwhile. If they left
-  a note, its team reads it under the submission in "Your submissions" on the
-  leaderboard's page and in `python submit.py --status`.
-- **Submissions are made public.** By submitting you agree that your
-  submission, its code and its associated materials are published under the MIT
-  license, during and after the competition, and that the organizers may
-  reproduce them in the competition report and the public repository. You keep
-  authorship credit.
-- **The scored questions are hidden.** A submission that fails on the
-  leaderboard is told which dataset failed and not shown its log, because a log
-  could quote them. Find errors with `--local`, which shows everything.
-- **Only admitted accounts can submit.** A submission made with the key of an
-  account that has not registered, or that is still on the waitlist, is refused.
-- **A team can submit once every 6 hours,** and can have one submission queued
-  or running at a time. A submission that fails because the leaderboard itself
-  broke does not count. `python submit.py --status` shows when the next one
-  opens.
-- **The evaluation can change.** The organizers may change the scored
-  questions, the judge's prompts and the scoring code while the competition
-  runs. Scores and rankings can move when they do.
-- **Eligibility.** Participants are 18 or older, each person is on one team,
-  and the organizers and anyone who knows how the questions were built may not
-  take part. The page's [eligibility terms](https://ndif.us/looped-lens-challenge/#eligibility)
-  also say who can receive a prize.
-
-## Running the competition
-
-This repository is built on NDIF's leaderboard framework. `python manage.py
---help` lists what an organizer runs: building, deploying, and looking after a
-live competition. What is specific to this one:
-
-| To change | Edit |
-|---|---|
-| The scored datasets, limits, the model, who may submit | `competition.prod.yaml` |
-| The practice dataset, and what a local run is held to | `competition.yaml`, and the same in `competition.prod.yaml` |
-| How readouts are checked and scored | `evaluator/evaluate.py`, and the judge in `final-evals/` |
-| The judge model | `JUDGE_MODEL` in `final-evals/lens_eval/config.py` |
-| Package versions | `pyproject.toml`, then `uv lock` |
-
-- **The leaderboard's configuration is not in the repository.** `competition.yaml`
-  is what a participant's tools read. `python manage.py` reads
-  `competition.prod.yaml`, the organizers' full configuration, which names the
-  scored datasets and is never committed: get it from an organizer and put it
-  beside `competition.yaml`. `manage.py deploy` hands it to the Space as the
-  secret `LEADERBOARD_COMPETITION`, so it is not in the Space's files either.
-  A co-organizer without the file can still run the commands that work on
-  stored submissions (`submissions`, `logs`, `cancel`, `excuse`, `flag`,
-  `unflag`, `remove`, `remove-team`, `new-phase`): they take only the
-  competition's name and region, which `competition.yaml` has too.
-- **The questions are on the Hub.** The practice set is the public dataset
-  named above. The scored set is the private dataset
-  `NDIF/looped-lens-challenge-eval`; `python manage.py build` fetches it, so it
-  needs a Hugging Face login that can read it. Only the evaluator image gets
-  the answers. Each private question also carries what the judge is told about
-  it (`task_type`, `rules`); the dataset's `reference/judge/` folder has the
-  files those are filled from and the script that fills them.
-- **Judging costs money.** The evaluator reaches the judge model at OpenAI
-  with the key in the AWS Secrets Manager secret `OPENAI_API_KEY`, which has
-  to exist in the stack's region before a deploy. A submission is 390 calls,
-  roughly 13 cents.
-- **Versions follow NDIF.** nnsight, torch and transformers are pinned to what
-  NDIF runs; `python manage.py verify` checks them.
-- **Looking after submissions.** `python manage.py excuse ID "why"` gives a
-  team its attempt back when a run failed through no fault of theirs, and
-  shows them the reason. `remove` and `remove-team` delete for good: each
-  lists what it will delete and asks for the id or the name to be typed.
-- **A team can withdraw its own finished submissions** on the page. A
-  withdrawn submission leaves the board and the team's list and still counts
-  against the team's limit. It is kept: `python manage.py submissions` lists
-  it as withdrawn, and deleting the `withdrawn` attribute from its item puts
-  it back.
-- **Reviewing a submission.** `python manage.py flag ID "note"` marks one as
-  possibly invalid while it is looked into, as the rules above describe. The
-  note is optional and only its team is shown it. `unflag` clears the mark.
-- **Phases.** `python manage.py new-phase` starts the next phase. Submissions
-  made from then on are ranked on a new board, which starts empty, the
-  reference row included; the page keeps a button for each earlier phase. A
-  submission belongs to the phase it was made in. Nothing else changes: to
-  give a phase new datasets, deploy them while no submission is queued and
-  start the phase straight after.
-
-## Tests
-
-```bash
-uv sync --all-groups
-python -m pytest
-```
-
-They call neither NDIF nor a judge model, and they use made-up questions. They
-need the model's tokenizer, which Hugging Face caches after the first download.
+- 挑战主页和规则：<https://ndif.us/looped-lens-challenge/>
+- 排行榜：<https://ndif-looped-lens-challenge.hf.space/>
+- run-on 读法的公开来源：[mingly 的模型卡](https://huggingface.co/mlyang721/inkling2-gated-translator-lens)、
+  [interpretune issue 1168](https://github.com/interpretune/interpretune/issues/1168)、
+  [lcb0b 的模型卡](https://huggingface.co/lcbob/looped-lens-lcb0b)
+- Jacobian lens：arXiv 2607.15495
+- WorkspaceBench（公开题库）：<https://github.com/camila-blank/workspace-bench>
